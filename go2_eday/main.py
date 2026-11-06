@@ -142,6 +142,10 @@ VOSK_MODEL_NAME = "vosk-model-en-us-0.22-lgraph"
 VOSK_MODEL_URL  = f"https://alphacephei.com/vosk/models/{VOSK_MODEL_NAME}.zip"
 VOSK_MODEL_DIR  = os.path.join(os.path.dirname(os.path.abspath(__file__)), VOSK_MODEL_NAME)
 
+# Voice: say "fido", then the command is recorded for COMMAND_WINDOW_S seconds and parsed once
+COMMAND_WINDOW_S = 2.0
+AUDIO_BLOCK_S    = 0.1   # mic chunk size; small so "fido" is caught quickly and the window is precise
+
 CAMERA_ENABLED = True   # start with the camera on? False = start off to save power ('c' / button toggles)
 
 JETSON_IP = "100.68.185.25"
@@ -400,91 +404,136 @@ def vision_thread(stable_N=STABLE_N):
 
 
 def voice_thread():
+    """
+    Wake-word voice control:
+      1. Listen for "fido".
+      2. As soon as "fido" is heard, record a fixed COMMAND_WINDOW_S window
+         (counted in audio samples, so it's exactly 2 s of speech).
+      3. When the window closes, take everything heard since "fido",
+         parse it once, and send the command.
+    Push-to-talk still gates step 1; once "fido" is heard the window always
+    finishes, even if you let go of space.
+    """
     model = Model(VOSK_MODEL_DIR)   # ensure_vosk_model() in main() has already fetched it
     sample_rate = 16000
+    block_s = AUDIO_BLOCK_S
+    window_samples = int(COMMAND_WINDOW_S * sample_rate)
 
     grammar = json.dumps([
         "fido", "stand up", "stand down", "sit down", "flip",
         "move left", "move right", "move forward", "move back",
         "move backward", "turn left", "turn right",
         "heart", "dance", "party", "disco", "handstand", "turn around",
-        "back flip", "front flip", "left flip"
+        "back flip", "front flip", "left flip", "[unk]"
     ])
     recognizer = KaldiRecognizer(model, sample_rate, grammar)
 
-    was_ptt = False  # Track previous PTT state to reset on release
+    # State machine: "WAKE" = waiting for "fido", "CMD" = inside the 2 s window
+    st = {
+        "mode": "WAKE",
+        "was_listening": False,
+        "cmd_samples": 0,     # samples recorded since "fido"
+        "cmd_text": [],       # finalized phrases heard inside the window
+    }
 
     def set_voice_ui(status, text="", action_id=None):
-        now = time.time()
         with voice_lock:
             voice_state["status"] = status
             voice_state["text"] = text
             voice_state["action_id"] = action_id
-            voice_state["ts"] = now
+            voice_state["ts"] = time.time()
+
+    def reset_recognizer():
+        try:
+            recognizer.Reset()
+        except Exception:
+            pass
+
+    def start_command_window(heard):
+        st["mode"] = "CMD"
+        st["cmd_samples"] = 0
+        st["cmd_text"] = [heard] if heard else []
+        print(f"[VOICE] wake word heard -> listening {COMMAND_WINDOW_S:.1f}s for a command")
+        set_voice_ui(f"CMD {COMMAND_WINDOW_S:.1f}s", heard or "fido", None)
+
+    def finish_command_window():
+        # Flush whatever is still being decoded and combine with earlier phrases
+        tail = json.loads(recognizer.FinalResult()).get("text", "").strip()
+        reset_recognizer()
+        parts = st["cmd_text"] + ([tail] if tail else [])
+        text = " ".join(p for p in parts if p and p != "[unk]").replace("[unk]", "").strip()
+        text = " ".join(text.split())
+        if "fido" not in text:
+            text = ("fido " + text).strip()   # wake word was heard; keep parser happy
+        st["mode"] = "WAKE"
+        st["cmd_samples"] = 0
+        st["cmd_text"] = []
+        st["was_listening"] = False   # already reset; don't let a PTT release wipe the result from the UI
+
+        action_id = parse_voice_to_action(text)
+        set_voice_ui("CAND" if action_id else "NONE", text, action_id)
+        print(f"[VOICE] window closed: '{text}' -> action_id={action_id}")
+
+        if action_id is None or not is_voice_enabled():
+            return
+        now = time.time()
+        with cand_lock:
+            cand["voice"]["action_id"] = int(action_id)
+            cand["voice"]["payload"] = None
+            cand["voice"]["ts"] = now
+        print(f"[VOICE] cand action_id={action_id} ts={now:.3f}")
 
     set_voice_ui("IDLE", "", None)
 
     def audio_callback(indata, frames, time_info, status):
-        nonlocal was_ptt
         if stop_event.is_set():
             return
 
         with ptt_lock:
-            listening = ptt_active or not ptt_required
+            gate_open = ptt_active or not ptt_required
+        in_window = st["mode"] == "CMD"
 
-        # Only process audio if PTT is held, or PTT mode is off (always listening)
-        if not listening:
-            if was_ptt:
-                # User just released PTT. Clear leftover partial words.
-                try:
-                    recognizer.Reset()
-                except Exception:
-                    pass
+        # PTT gates wake-word listening; an open command window always runs to the end
+        if not gate_open and not in_window:
+            if st["was_listening"]:
+                reset_recognizer()      # drop half-heard words from before release
                 set_voice_ui("IDLE", "", None)
-                was_ptt = False
+                st["was_listening"] = False
             return
-        
-        was_ptt = True
+        st["was_listening"] = True
+
         data = bytes(indata)
-
-        if recognizer.AcceptWaveform(data):
-            j = json.loads(recognizer.Result())
-            text = j.get("text", "").strip()
-
-            if not text:
-                set_voice_ui("IDLE", "", None)
-                return
-
-            action_id = parse_voice_to_action(text)
-            set_voice_ui("CAND" if action_id else "NONE", text, action_id)
-
-            if action_id is None:
-                return
-            if not is_voice_enabled():
-                return
-
-            now = time.time()
-            with cand_lock:
-                cand["voice"]["action_id"] = int(action_id)
-                cand["voice"]["payload"] = None
-                cand["voice"]["ts"] = now
-
-            print(f"[VOICE] '{text}'")
-            print(f"[VOICE] cand action_id={action_id} ts={now:.3f}")
-
+        final = recognizer.AcceptWaveform(data)
+        if final:
+            heard = json.loads(recognizer.Result()).get("text", "").strip()
         else:
-            pj = json.loads(recognizer.PartialResult())
-            ptxt = pj.get("partial", "").strip()
-            if ptxt:
-                with voice_lock:
-                    voice_state["status"] = "LISTEN"
-                    voice_state["text"] = ptxt
-                    voice_state["action_id"] = parse_voice_to_action(ptxt)
-                    voice_state["ts"] = time.time()
+            heard = json.loads(recognizer.PartialResult()).get("partial", "").strip()
+
+        if st["mode"] == "WAKE":
+            if "fido" in heard.split():
+                # Keep feeding the same recognizer so words right after "fido"
+                # (same breath) are part of the command
+                start_command_window(heard if final else "")
+            elif heard and heard != "[unk]":
+                set_voice_ui("LISTEN", heard, None)
+            elif final:
+                set_voice_ui("WAKE?", "", None)
+            return
+
+        # ── Inside the command window ──
+        if final and heard:
+            st["cmd_text"].append(heard)
+        st["cmd_samples"] += frames
+        remaining = max(0.0, (window_samples - st["cmd_samples"]) / sample_rate)
+        shown = " ".join(st["cmd_text"] + ([heard] if heard and not final else []))
+        set_voice_ui(f"CMD {remaining:.1f}s", shown or "fido", parse_voice_to_action("fido " + shown))
+
+        if st["cmd_samples"] >= window_samples:
+            finish_command_window()
 
     with sd.RawInputStream(
         samplerate=sample_rate,
-        blocksize=12000,
+        blocksize=int(block_s * sample_rate),
         dtype="int16",
         channels=1,
         callback=audio_callback
