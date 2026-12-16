@@ -139,13 +139,19 @@ class HandGestureRecognizer:
         ok = idx_ok and mid_ok and ring_ok and pinky_ok
         return ok, dbg
 
-    def detect(self, frame_bgr):
+    def detect(self, frame_bgr, *, directional=False):
         h, w = frame_bgr.shape[:2]
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         res = self.hands.process(rgb)
 
         if not res.multi_hand_landmarks:
             return None
+
+        # In the simulator an open palm on either hand takes priority.
+        if directional:
+            for hand in res.multi_hand_landmarks[1:]:
+                if self.is_open(self._hand_pts(hand, w, h))[0]:
+                    return "open"
 
         hand_lms = res.multi_hand_landmarks[0]
 
@@ -179,5 +185,10 @@ class HandGestureRecognizer:
         lo, hi = self.down_range
         if lo <= ang <= hi:
             return "index_down"
+
+        if directional and abs(ang) < 45:
+            return "index_right"
+        if directional and abs(ang) > 135:
+            return "index_left"
 
         return None
