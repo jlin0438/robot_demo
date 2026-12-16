@@ -17,6 +17,6 @@ if not defined GO2_CONTROLLER_IP (
     exit /b 1
 )
 
-echo [Go2] Press Play to listen on %GO2_SIM_BIND%:5005 for commands from %GO2_CONTROLLER_IP%.
+echo [Go2] Starting simulation on %GO2_SIM_BIND%:5005 for commands from %GO2_CONTROLLER_IP%.
 call "%~dp0start_go2.bat" --sim-only
 exit /b %errorlevel%

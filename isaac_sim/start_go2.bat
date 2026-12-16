@@ -12,22 +12,23 @@ if not exist "%launcher%" (
 if /i "%~1"=="--sim-only" goto launch
 set "GO2_SIM_BIND="
 set "GO2_CONTROLLER_IP="
-set "voicePython=%~dp0..\.venv\Scripts\python.exe"
-set "voiceScript=%~dp0..\go2_eday\run_sim.py"
-if not exist "%voicePython%" (
-    echo Missing virtual environment interpreter at "%voicePython%".
+set "controllerPython=%~dp0..\.venv\Scripts\python.exe"
+set "controllerScript=%~dp0controller\run_sim.py"
+if not exist "%controllerPython%" (
+    echo Missing virtual environment interpreter at "%controllerPython%".
+    echo See the controller setup in README.md or use start_go2.bat --sim-only for keyboard control.
     pause
     exit /b 1
 )
-if not exist "%voiceScript%" (
-    echo Missing voice launcher at "%voiceScript%".
+if not exist "%controllerScript%" (
+    echo Missing Go2 controller at "%controllerScript%".
     pause
     exit /b 1
 )
 
-start "Go2 Voice" /D "%~dp0.." "%voicePython%" "%voiceScript%"
+start "Go2 Controller" /D "%~dp0.." "%controllerPython%" "%controllerScript%"
 if errorlevel 1 (
-    echo Failed to start the Go2 voice application.
+    echo Failed to start the Go2 controller.
     pause
     exit /b 1
 )

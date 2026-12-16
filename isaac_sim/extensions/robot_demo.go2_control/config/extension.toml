@@ -1,7 +1,7 @@
 [package]
 version = "0.1.0"
 title = "Go2 Control"
-description = "Keyboard and local UDP locomotion for the Go2 in the robot demo scene."
+description = "Drive the simulated Go2 by keyboard or receive voice and gesture commands over UDP."
 category = "Robotics"
 
 [dependencies]
