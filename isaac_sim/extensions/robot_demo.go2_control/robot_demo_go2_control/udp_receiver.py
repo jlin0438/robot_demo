@@ -1,10 +1,12 @@
 """Convert go2_eday directional packets into timed body-frame velocities."""
 
 import json
+import os
 import socket
 
 
-ADDRESS = ("127.0.0.1", 5005)
+ADDRESS = (os.environ.get("GO2_SIM_BIND", "127.0.0.1"), 5005)
+CONTROLLER_IP = os.environ.get("GO2_CONTROLLER_IP", "127.0.0.1")
 COMMAND_SECONDS = 0.75
 WALK_SPEED = 1.0  # m/s
 TURN_SPEED = 1.5  # rad/s
@@ -43,13 +45,16 @@ class UDPReceiver:
             self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self._socket.setblocking(False)
             self._socket.bind(ADDRESS)
+            print(f"[Go2] Listening on {ADDRESS[0]}:{ADDRESS[1]} for UDP commands from {CONTROLLER_IP}")
 
         # Bound the work per physics step even if a sender floods the port.
         for _ in range(32):
             try:
-                packet = self._socket.recv(65535)
+                packet, sender = self._socket.recvfrom(65535)
             except BlockingIOError:
                 break
+            if sender[0] != CONTROLLER_IP:
+                continue
             try:
                 message = json.loads(packet.decode("utf-8"))
             except (ValueError, RecursionError):

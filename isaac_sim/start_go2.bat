@@ -9,6 +9,9 @@ if not exist "%launcher%" (
     exit /b 1
 )
 
+if /i "%~1"=="--sim-only" goto launch
+set "GO2_SIM_BIND="
+set "GO2_CONTROLLER_IP="
 set "voicePython=%~dp0..\.venv\Scripts\python.exe"
 set "voiceScript=%~dp0..\go2_eday\run_sim.py"
 if not exist "%voicePython%" (
@@ -22,14 +25,15 @@ if not exist "%voiceScript%" (
     exit /b 1
 )
 
-pushd "%~dp0" || exit /b 1
 start "Go2 Voice" /D "%~dp0.." "%voicePython%" "%voiceScript%"
 if errorlevel 1 (
     echo Failed to start the Go2 voice application.
-    popd
     pause
     exit /b 1
 )
+
+:launch
+pushd "%~dp0" || exit /b 1
 call "%launcher%" --ext-folder "%CD%\extensions" --enable robot_demo.go2_control --exec open_scene.py
 set "result=%errorlevel%"
 popd

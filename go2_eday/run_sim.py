@@ -1,10 +1,17 @@
-"""Launch the Go2 voice UI with its UDP sender targeting local Isaac Sim."""
+"""Launch the Go2 voice UI with its UDP sender targeting Isaac Sim."""
 
-import main
+import argparse
+from ipaddress import IPv4Address
 
 
 if __name__ == "__main__":
-    main.JETSON_IP = "127.0.0.1"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", type=IPv4Address, default="127.0.0.1", help="Simulation PC IPv4 address")
+    args = parser.parse_args()
+
+    import main
+
+    main.JETSON_IP = str(args.host)
     main.JETSON_PORT = 5005
     main.CAMERA_ENABLED = False
     main.control_mode = "VOICE"
