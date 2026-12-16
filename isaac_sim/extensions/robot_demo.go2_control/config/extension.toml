@@ -1,0 +1,21 @@
+[package]
+version = "0.1.0"
+title = "Go2 Control"
+description = "Keyboard and local UDP locomotion for the Go2 in the robot demo scene."
+category = "Robotics"
+
+[dependencies]
+"isaacsim.core.deprecation_manager" = {}
+"isaacsim.core.experimental.prims" = {}
+"isaacsim.core.experimental.utils" = {}
+"isaacsim.core.simulation_manager" = {}
+"isaacsim.storage.native" = {}
+"omni.appwindow" = {}
+"omni.client" = {}
+"omni.isaac.ml_archive" = {}
+"omni.physics" = {}
+"omni.usd" = {}
+"omni.warp.core" = {}
+
+[[python.module]]
+name = "robot_demo_go2_control"
